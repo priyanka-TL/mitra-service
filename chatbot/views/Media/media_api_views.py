@@ -78,7 +78,7 @@ class MediaViewSet(viewsets.ReadOnlyModelViewSet):
 
         source_child_qs = Media.objects.filter(
             parent=OuterRef('pk'),
-            key_values__key__iregex=r'^document[_\\s]type$',
+            key_values__key__iregex=r'^document[_ ]type$',
             key_values__value__icontains='source document'
         ).order_by('id')
 
@@ -151,7 +151,7 @@ class MediaViewSet(viewsets.ReadOnlyModelViewSet):
         source_document_media = KeyValue.objects.annotate(
             norm_key=Lower('key', output_field=TextField())
         ).filter(
-            norm_key__iregex=r'^document[_\\s]type$',
+            norm_key__iregex=r'^document[_ ]type$',
             value__icontains='source document'
         ).values_list('media_id', flat=True)
 
@@ -187,7 +187,7 @@ class MediaViewSet(viewsets.ReadOnlyModelViewSet):
 
         doc_type_subquery = KeyValue.objects.filter(
             media=OuterRef('pk'),
-            key__iregex=r'^document[_\\s]type$'
+            key__iregex=r'^document[_ ]type$'
         ).values('value')[:1]
 
         queryset = queryset.annotate(
@@ -497,7 +497,7 @@ class MediaViewSet(viewsets.ReadOnlyModelViewSet):
                         id__in=Subquery(
                             KeyValue.objects.filter(
                                 media=OuterRef('pk'),
-                                key__iregex=r'^document[_\\s]type$',
+                                key__iregex=r'^document[_ ]type$',
                                 value__icontains=rt
                             ).values('media__id')
                         )
@@ -665,7 +665,7 @@ class MediaViewSet(viewsets.ReadOnlyModelViewSet):
         document_type_data = (
             KeyValue.objects
             .filter(
-                key__iregex=r'^document[_\\s]type$',
+                key__iregex=r'^document[_ ]type$',
                 media__in=queryset
             )
             .values('value')
@@ -833,6 +833,9 @@ class MediaSearchV2View(APIView):
             other_params = json_repair.repair_json(other_params, return_objects=True)
         detail_filter_score = other_params.get("detail_filter_score", None)
 
+        # Parse search_mode — 'hybrid' (default), 'semantic', or 'keyword'
+        search_mode = request.query_params.get('search_mode', 'hybrid').strip() or 'hybrid'
+
         # Query vector database
         vector_response = query_database_with_metadata(
             query=query if query else None,
@@ -842,7 +845,8 @@ class MediaSearchV2View(APIView):
             categories=tags if tags else None,
             organizations=organizations if organizations else None,
             resource_type=resource_types if resource_types else None,
-            file_type=None
+            file_type=None,
+            search_mode=search_mode,
         )
         
         if vector_response.get('error'):
@@ -976,7 +980,7 @@ class MediaSearchV2View(APIView):
                 ).only('id', 'media_type').get(id=source_id_int)
 
                 source_child = media_obj.subdocuments.filter(
-                    key_values__key__iregex=r'^document[_\\s]type$',
+                    key_values__key__iregex=r'^document[_ ]type$',
                     key_values__value__icontains='source document'
                 ).first()
 
@@ -1018,7 +1022,7 @@ class MediaSearchV2View(APIView):
             KeyValue.objects.annotate(
                 norm_key=Lower('key', output_field=TextField())
             ).filter(
-                norm_key__iregex=r'^document[_\\s]type$',
+                norm_key__iregex=r'^document[_ ]type$',
                 value__icontains='source document'
             ).values_list('media_id', flat=True)
         )

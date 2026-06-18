@@ -123,30 +123,32 @@ def query_database_with_metadata(
     categories: List[str] = None,
     organizations: List[str] = None,
     resource_type: List[str] = None,
-    file_type: List[str] = None
+    file_type: List[str] = None,
+    search_mode: str = "hybrid",
 ):
     """
     Query vector database with metadata filters for media search v2.
     """
     url = f"{base_url}/api/documents/search"
     print(f"[query_database_with_metadata] URL: {url}")
-    
+
     headers = {
         "Content-Type": "application/json",
         "accept": "application/json",
     }
-    
+
     # Build request payload
     data = {
         "top_k": top_k,
         "filter_score": filter_score,
-        "detail_filter_score": detail_filter_score
+        "detail_filter_score": detail_filter_score,
+        "search_mode": search_mode,
     }
-    
+
     # Add query only if provided
     if query:
         data["query"] = query
-    
+
     # Add optional filters if provided
     if categories:
         data["categories"] = categories
