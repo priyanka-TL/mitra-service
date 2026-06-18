@@ -137,7 +137,99 @@ info "Running Django migrations..."
 $PYTHON manage.py migrate --run-syncdb
 info "Migrations done"
 
-# ── 14. Create superuser (only if none exists) ────────────────────────────────
+# ── 14. Seed Company and CompanyBot rows from JSON files ─────────────────────
+info "Seeding Company and CompanyBot records from JSON files..."
+$PYTHON manage.py shell << 'PYEOF'
+import json, os, sys
+from django.db import transaction
+from chatbot.models import Company, CompanyBot, Voice, CompanyStateMachine, BotVernacular
+
+BOT_JSON_FILES = [
+    'SGCommonsSearchBot.json',
+    'DocTextExtractorBot.json',
+]
+
+created_count = 0
+updated_count = 0
+
+with transaction.atomic():
+    # Pass 1: create/update all bots
+    payloads = []
+    for filename in BOT_JSON_FILES:
+        if not os.path.exists(filename):
+            print(f'WARNING: {filename} not found — skipping')
+            continue
+
+        with open(filename) as f:
+            bots_data = json.load(f)
+
+        for bot_data in bots_data:
+            company_slug = bot_data.pop('company_slug', 'shikshalokamstaging')
+            voices_data        = bot_data.pop('voices', [])
+            state_machines_data = bot_data.pop('state_machines', [])
+            bot_vernacular_data = bot_data.pop('bot_vernaculars', [])
+
+            company, c_created = Company.objects.get_or_create(
+                slug=company_slug,
+                defaults={'name': company_slug, 'status': 'ACTIVE'},
+            )
+            if c_created:
+                print(f'Company created  →  {company_slug}')
+
+            existing = CompanyBot.objects.filter(route=bot_data['route'], company=company)
+            if existing.exists():
+                bot = existing.first()
+                for key, value in bot_data.items():
+                    setattr(bot, key, value)
+                bot.save()
+                updated_count += 1
+                action = 'updated'
+            else:
+                bot = CompanyBot.objects.create(company=company, **bot_data)
+                created_count += 1
+                action = 'created'
+
+            print(f'CompanyBot {action}  →  {bot.name}  (route: {bot.route})')
+
+            # Clear existing inlines so re-running is idempotent
+            Voice.objects.filter(company_bot=bot).delete()
+            CompanyStateMachine.objects.filter(company_bot=bot).delete()
+            BotVernacular.objects.filter(company_bot=bot).delete()
+
+            payloads.append({
+                'bot': bot,
+                'company': company,
+                'voices_data': voices_data,
+                'state_machines_data': state_machines_data,
+                'bot_vernacular_data': bot_vernacular_data,
+            })
+
+    # Pass 2: recreate inlines (matches import_bots_json two-pass logic)
+    for p in payloads:
+        bot, company = p['bot'], p['company']
+
+        for v in p['voices_data']:
+            Voice.objects.create(company_bot=bot, **v)
+        if p['voices_data']:
+            print(f'  → {len(p["voices_data"])} voice(s) created for {bot.name}')
+
+        for sm in p['state_machines_data']:
+            sm = sm.copy()
+            pre_route  = sm.pop('preprocess_bot_route', None)
+            post_route = sm.pop('postprocess_bot_route', None)
+            pre_bot  = CompanyBot.objects.filter(route=pre_route,  company=company).first() if pre_route  else None
+            post_bot = CompanyBot.objects.filter(route=post_route, company=company).first() if post_route else None
+            CompanyStateMachine.objects.create(
+                company_bot=bot, preprocess_bot=pre_bot, postprocess_bot=post_bot, **sm
+            )
+
+        for bv in p['bot_vernacular_data']:
+            BotVernacular.objects.create(company_bot=bot, **bv)
+
+print(f'Done — {created_count} created, {updated_count} updated.')
+PYEOF
+
+# ── 15. Create superuser (only if none exists) ───────────────────────────────
 $PYTHON manage.py shell -c "
 from django.contrib.auth import get_user_model
 User = get_user_model()
@@ -148,21 +240,21 @@ else:
     print('Superuser already exists')
 " 2>/dev/null
 
-# ── 15. Collect static files ──────────────────────────────────────────────────
+# ── 16. Collect static files ──────────────────────────────────────────────────
 # --clear is omitted: it calls exists("") on the storage backend which crashes
 # when S3 is configured (S3 requires key length >= 1).
 info "Collecting static files..."
 $PYTHON manage.py collectstatic --noinput -v 0
 info "Static files collected"
 
-# ── 16. Launch Celery worker in a new Terminal window ─────────────────────────
+# ── 17. Launch Celery worker in a new Terminal window ─────────────────────────
 info "Opening Celery worker in a new Terminal window..."
 osascript -e "tell application \"Terminal\"
     do script \"cd '$PROJECT_DIR' && ./start_celery.sh\"
     activate
 end tell"
 
-# ── 17. Start server ──────────────────────────────────────────────────────────
+# ── 18. Start server ──────────────────────────────────────────────────────────
 echo ""
 echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 echo -e "${GREEN}  Mitra service is starting                       ${NC}"
